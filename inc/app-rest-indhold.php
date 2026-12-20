@@ -148,7 +148,7 @@ function lene_app_byg_tidslinje_markup( array $attrs, array $punkter ): string {
 	$aabning = '<section class="wp-block-lene-tidslinje section section--' . esc_attr( (string) $attrs['baggrund'] ) . '"><div class="wrap"><div class="section__head"><div><p class="eyebrow">' . esc_html( (string) $attrs['eyebrow'] ) . '</p><h2>' . esc_html( (string) $attrs['titel'] ) . '</h2></div></div><ul class="timeline">';
 	$lukning = '</ul></div></section>';
 
-	return '<!-- wp:lene/tidslinje ' . wp_json_encode( $attrs ) . ' -->' . "\n" . $aabning . "\n\n" . $punkter_markup . $lukning . "\n" . '<!-- /wp:lene/tidslinje -->';
+	return '<!-- wp:lene/tidslinje ' . serialize_block_attributes( $attrs ) . ' -->' . "\n" . $aabning . "\n\n" . $punkter_markup . $lukning . "\n" . '<!-- /wp:lene/tidslinje -->';
 }
 
 function lene_app_gem_tidslinje( array $data ): ?array {
@@ -305,7 +305,7 @@ function lene_app_byg_dagsrytme_markup( array $tekster, array $json_attrs, array
 	$aabning = '<section class="wp-block-lene-dagsrytme section section--' . $bg . '"' . $anchor . '><div class="wrap"><div class="section__head"><div><p class="eyebrow">' . $eyebrow . '</p><h2>' . $titel . '</h2></div><p class="lede" style="max-width:38ch">' . $lede . '</p></div><ul class="rhythm">';
 	$lukning = '</ul></div></section>';
 
-	return '<!-- wp:lene/dagsrytme ' . wp_json_encode( $json_attrs ) . ' -->' . "\n" . $aabning . "\n\n" . $punkter_markup . $lukning . "\n" . '<!-- /wp:lene/dagsrytme -->';
+	return '<!-- wp:lene/dagsrytme ' . serialize_block_attributes( $json_attrs ) . ' -->' . "\n" . $aabning . "\n\n" . $punkter_markup . $lukning . "\n" . '<!-- /wp:lene/dagsrytme -->';
 }
 
 function lene_app_gem_dagsrytme( array $data ): ?array {
@@ -417,7 +417,7 @@ function lene_app_byg_galleri_billede_markup( int $attachment_id ): string {
 		'linkDestination' => 'none',
 	);
 	$html = '<figure class="wp-block-image size-' . esc_attr( $size ) . '"><img src="' . esc_url( (string) $src ) . '" alt="' . esc_attr( $alt ) . '" class="wp-image-' . $attachment_id . '"/></figure>';
-	return '<!-- wp:core/image ' . wp_json_encode( $attrs ) . ' -->' . "\n" . $html . "\n" . '<!-- /wp:core/image -->';
+	return '<!-- wp:core/image ' . serialize_block_attributes( $attrs ) . ' -->' . "\n" . $html . "\n" . '<!-- /wp:core/image -->';
 }
 
 function lene_app_byg_galleri_markup( array $attrs, array $billede_ider ): string {
@@ -447,7 +447,7 @@ function lene_app_byg_galleri_markup( array $attrs, array $billede_ider ): strin
 	$aabning = '<section class="wp-block-lene-galleri section"><div class="wrap">' . $overskrift . '<div class="galleri" style="--kolonner:' . $kolonner . '" data-lightbox="' . $lightbox . '">';
 	$lukning = '</div></div></section>';
 
-	return '<!-- wp:lene/galleri ' . wp_json_encode( $attrs ) . ' -->' . "\n" . $aabning . "\n\n" . $billeder_markup . $lukning . "\n" . '<!-- /wp:lene/galleri -->';
+	return '<!-- wp:lene/galleri ' . serialize_block_attributes( $attrs ) . ' -->' . "\n" . $aabning . "\n\n" . $billeder_markup . $lukning . "\n" . '<!-- /wp:lene/galleri -->';
 }
 
 /**

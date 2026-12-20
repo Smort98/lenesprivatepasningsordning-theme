@@ -39,7 +39,11 @@ function lene_app_opdater_side_uden_kses( array $postarr ) {
 		remove_filter( 'content_save_pre', 'wp_filter_post_kses', $prioritet );
 	}
 	try {
-		return wp_update_post( $postarr );
+		// wp_update_post() forventer "slashede" data og fjerner selv én
+		// omgang backslashes. Uden wp_slash() bliver fx \u0026 (&) og
+		// \u0022 (") i blok-attributter til "u0026"/"u0022" — både i vores
+		// egne blokke og i alle andre blokke på siden.
+		return wp_update_post( wp_slash( $postarr ) );
 	} finally {
 		if ( false !== $prioritet ) {
 			add_filter( 'content_save_pre', 'wp_filter_post_kses', $prioritet );
@@ -402,7 +406,7 @@ function lene_app_byg_pris_markup( array $attrs, array $linjer ): string {
 		$er_minus = ! empty( $linje['erMinus'] );
 		$klasse   = 'receipt__amount' . ( $er_minus ? ' is-minus' : '' );
 		$html     = '<div class="wp-block-lene-pris-linje receipt__row"><span class="receipt__label">' . $tekst . '</span><span class="receipt__fill"></span><span class="' . $klasse . '">' . $beloeb . '</span></div>';
-		$linjer_markup .= '<!-- wp:lene/pris-linje ' . wp_json_encode( array( 'erMinus' => $er_minus ) ) . ' -->' . "\n" . $html . "\n" . '<!-- /wp:lene/pris-linje -->' . "\n\n";
+		$linjer_markup .= '<!-- wp:lene/pris-linje ' . serialize_block_attributes( array( 'erMinus' => $er_minus ) ) . ' -->' . "\n" . $html . "\n" . '<!-- /wp:lene/pris-linje -->' . "\n\n";
 	}
 
 	$fine_html = '';
@@ -418,7 +422,7 @@ function lene_app_byg_pris_markup( array $attrs, array $linjer ): string {
 	$aabning = '<section class="' . $sektion_klasse . '"><div class="wrap"><div class="section__head"><div><p class="eyebrow">' . esc_html( (string) $attrs['eyebrow'] ) . '</p><h2>' . esc_html( (string) $attrs['titel'] ) . '</h2></div></div><div class="receipt">';
 	$lukning = '<div class="receipt__total"><span>' . esc_html( (string) $attrs['totalTekst'] ) . '</span><b>' . esc_html( (string) $attrs['totalBeloeb'] ) . '</b></div><ul class="receipt__fine">' . $fine_html . '</ul></div></div></section>';
 
-	return '<!-- wp:lene/pris ' . wp_json_encode( $attrs ) . ' -->' . "\n" . $aabning . "\n\n" . $linjer_markup . $lukning . "\n" . '<!-- /wp:lene/pris -->';
+	return '<!-- wp:lene/pris ' . serialize_block_attributes( $attrs ) . ' -->' . "\n" . $aabning . "\n\n" . $linjer_markup . $lukning . "\n" . '<!-- /wp:lene/pris -->';
 }
 
 function lene_app_gem_priser( array $data ): ?array {
