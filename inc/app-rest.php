@@ -25,14 +25,30 @@ function lene_app_rest_tjek_adgang(): bool {
  * bygget (og allerede har esc_html()'et), men fjerner fx <input>-elementer
  * i helt urelaterede blokke andetsteds på siden (fx tjeklistens checkbokse).
  * Markup'et her er allerede sanitizeret på vej ind, så vi slår kses fra
- * omkring selve kaldet i stedet for at give hele rollen den langt bredere
- * (og langt farligere) 'unfiltered_html'-capability.
+ * for post_content omkring selve kaldet i stedet for at give hele rollen
+ * den langt bredere (og langt farligere) 'unfiltered_html'-capability.
  */
 function lene_app_opdater_side_uden_kses( array $postarr ) {
-	kses_remove_filters();
-	$resultat = wp_update_post( $postarr );
-	kses_init_filters();
-	return $resultat;
+	// Kun indholds-filteret slås fra (titel, uddrag, kommentarer osv. bliver
+	// stadig filtreret), og kun hvis det faktisk er sat for denne bruger —
+	// en administrator har det ikke, og så skal vi heller ikke tilføje det.
+	// finally sikrer, at filteret kommer tilbage, også hvis noget smider en
+	// exception undervejs.
+	$prioritet = has_filter( 'content_save_pre', 'wp_filter_post_kses' );
+	if ( false !== $prioritet ) {
+		remove_filter( 'content_save_pre', 'wp_filter_post_kses', $prioritet );
+	}
+	try {
+		// wp_update_post() forventer "slashede" data og fjerner selv én
+		// omgang backslashes. Uden wp_slash() bliver fx \u0026 (&) og
+		// \u0022 (") i blok-attributter til "u0026"/"u0022" — både i vores
+		// egne blokke og i alle andre blokke på siden.
+		return wp_update_post( wp_slash( $postarr ) );
+	} finally {
+		if ( false !== $prioritet ) {
+			add_filter( 'content_save_pre', 'wp_filter_post_kses', $prioritet );
+		}
+	}
 }
 
 /* ---------------------------------------------------------------------
@@ -390,7 +406,7 @@ function lene_app_byg_pris_markup( array $attrs, array $linjer ): string {
 		$er_minus = ! empty( $linje['erMinus'] );
 		$klasse   = 'receipt__amount' . ( $er_minus ? ' is-minus' : '' );
 		$html     = '<div class="wp-block-lene-pris-linje receipt__row"><span class="receipt__label">' . $tekst . '</span><span class="receipt__fill"></span><span class="' . $klasse . '">' . $beloeb . '</span></div>';
-		$linjer_markup .= '<!-- wp:lene/pris-linje ' . wp_json_encode( array( 'erMinus' => $er_minus ) ) . ' -->' . "\n" . $html . "\n" . '<!-- /wp:lene/pris-linje -->' . "\n\n";
+		$linjer_markup .= '<!-- wp:lene/pris-linje ' . serialize_block_attributes( array( 'erMinus' => $er_minus ) ) . ' -->' . "\n" . $html . "\n" . '<!-- /wp:lene/pris-linje -->' . "\n\n";
 	}
 
 	$fine_html = '';
@@ -406,7 +422,7 @@ function lene_app_byg_pris_markup( array $attrs, array $linjer ): string {
 	$aabning = '<section class="' . $sektion_klasse . '"><div class="wrap"><div class="section__head"><div><p class="eyebrow">' . esc_html( (string) $attrs['eyebrow'] ) . '</p><h2>' . esc_html( (string) $attrs['titel'] ) . '</h2></div></div><div class="receipt">';
 	$lukning = '<div class="receipt__total"><span>' . esc_html( (string) $attrs['totalTekst'] ) . '</span><b>' . esc_html( (string) $attrs['totalBeloeb'] ) . '</b></div><ul class="receipt__fine">' . $fine_html . '</ul></div></div></section>';
 
-	return '<!-- wp:lene/pris ' . wp_json_encode( $attrs ) . ' -->' . "\n" . $aabning . "\n\n" . $linjer_markup . $lukning . "\n" . '<!-- /wp:lene/pris -->';
+	return '<!-- wp:lene/pris ' . serialize_block_attributes( $attrs ) . ' -->' . "\n" . $aabning . "\n\n" . $linjer_markup . $lukning . "\n" . '<!-- /wp:lene/pris -->';
 }
 
 function lene_app_gem_priser( array $data ): ?array {

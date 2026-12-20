@@ -362,6 +362,17 @@ h2.skaerm-titel { font-size: 20px; margin: 4px 0 16px; }
 }
 .foto-kort__aktioner button[disabled] { opacity: 0.3; cursor: default; }
 .foto-kort__slet { color: var(--berry) !important; flex: 1.4 !important; font-size: 11px !important; }
+.foto-kort__samtykke {
+	position: absolute;
+	top: 6px;
+	left: 6px;
+	background: var(--berry);
+	color: var(--paper);
+	border-radius: 6px;
+	padding: 2px 6px;
+	font-size: 11px;
+	font-weight: 700;
+}
 
 .linje-editor { border-top: 1px solid rgba(0,0,0,0.08); padding-top: 12px; margin-top: 4px; }
 .linje-editor__raekke { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }

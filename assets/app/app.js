@@ -76,7 +76,9 @@
 			}
 			if ( ! res.ok ) {
 				return res.json().catch( function () { return {}; } ).then( function ( fejl ) {
-					throw new Error( fejl.message || 'Noget gik galt (' + res.status + ')' );
+					var e = new Error( fejl.message || 'Noget gik galt (' + res.status + ')' );
+					e.code = fejl.code;
+					throw e;
 				} );
 			}
 			return res.status === 204 ? null : res.json();
@@ -1072,6 +1074,7 @@
 			this.billeder.forEach( function ( b, i ) {
 				html += '<div class="foto-kort">' +
 					'<img src="' + esc( b.url ) + '" alt="' + esc( b.alt ) + '" loading="lazy">' +
+					( false === b.samtykke ? '<span class="foto-kort__samtykke">Mangler samtykke</span>' : '' ) +
 					'<div class="foto-kort__aktioner">' +
 						'<button type="button" data-flyt="op" data-index="' + i + '"' + ( 0 === i ? ' disabled' : '' ) + ' aria-label="Flyt tidligere">↑</button>' +
 						'<button type="button" data-flyt="ned" data-index="' + i + '"' + ( i === self.billeder.length - 1 ? ' disabled' : '' ) + ' aria-label="Flyt senere">↓</button>' +
@@ -1109,7 +1112,10 @@
 			var input      = document.getElementById( 'foto-input' );
 			var tilfoejBtn = document.getElementById( 'tilfoej-billede' );
 
-			tilfoejBtn.addEventListener( 'click', function () { input.click(); } );
+			tilfoejBtn.addEventListener( 'click', function () {
+				if ( ! window.confirm( 'Har du samtykke fra forældrene til at vise de børn, der er med på billedet, på hjemmesiden?\n\nBilledet bliver offentligt, så snart det er lagt op.' ) ) return;
+				input.click();
+			} );
 			input.addEventListener( 'change', function () {
 				var fil = input.files[ 0 ];
 				if ( ! fil ) return;
@@ -1118,6 +1124,7 @@
 
 				var form = new FormData();
 				form.append( 'fil', fil );
+				form.append( 'samtykke', '1' );
 				fetch( CFG.restBase + '/galleri/upload', {
 					method: 'POST',
 					headers: { 'X-WP-Nonce': CFG.nonce },
@@ -1130,7 +1137,7 @@
 					}
 					return res.json();
 				} ).then( function ( nyt ) {
-					self.billeder.push( { id: nyt.id, url: nyt.url, alt: '' } );
+					self.billeder.push( { id: nyt.id, url: nyt.url, alt: '', samtykke: true } );
 					self.gemRaekkefoelge( el );
 				} ).catch( function ( e ) {
 					window.alert( e.message );
@@ -1152,9 +1159,25 @@
 			} );
 			el.querySelectorAll( '[data-slet-index]' ).forEach( function ( b ) {
 				b.addEventListener( 'click', function () {
-					if ( ! window.confirm( 'Slet dette billede fra fotoalbummet?' ) ) return;
-					self.billeder.splice( parseInt( b.dataset.sletIndex, 10 ), 1 );
-					self.gemRaekkefoelge( el );
+					if ( ! window.confirm( 'Slet dette billede? Det fjernes fra fotoalbummet og slettes helt fra hjemmesiden.' ) ) return;
+					var i = parseInt( b.dataset.sletIndex, 10 );
+					self.gemmer = true;
+					self.render( el );
+					api( '/galleri/billede/' + self.billeder[ i ].id, { method: 'DELETE' } ).then( function ( opdateret ) {
+						self.billeder = opdateret.billeder;
+						self.gemmer   = false;
+						self.render( el );
+					} ).catch( function ( e ) {
+						self.gemmer = false;
+						if ( 'ikke_slettbar' === e.code ) {
+							// Billedet er ikke uploadet fra appen — fjern det kun fra albummet.
+							self.billeder.splice( i, 1 );
+							self.gemRaekkefoelge( el );
+						} else {
+							self.render( el );
+						}
+						window.alert( e.message );
+					} );
 				} );
 			} );
 		},
