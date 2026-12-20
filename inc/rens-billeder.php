@@ -29,9 +29,10 @@
  *   wp lene rens-billeder --tjek   (kun optælling)
  *   wp lene rens-billeder          (rens)
  *
- * Fjern værktøjet igen: slet require-linjen til denne fil i functions.php
- * (og evt. filen selv samt assets/js/rens-billeder.js). Filen indlæses kun
- * i wp-admin og WP-CLI, aldrig på den offentlige side.
+ * Fjern værktøjet igen: slet if/require-linjerne til denne fil i
+ * functions.php og evt. filen selv samt assets/js/rens-billeder.js. Det er
+ * også nok bare at slette denne fil — functions.php tjekker, om den findes.
+ * Filen indlæses kun i wp-admin og WP-CLI, aldrig på den offentlige side.
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -153,10 +154,15 @@ function lene_rens_jpeg( string $data ) {
 	$slut    = false;
 	$scan    = false;
 	$icc     = '';
+	// Fejl bærer med sig, om der allerede er set GPS (metadata ligger før
+	// billeddata), så en beskadiget fil med GPS ikke tælles som "uden GPS".
+	$fejl = function ( string $besked ) use ( &$gps ) {
+		return new WP_Error( 'jpeg', $besked, array( 'gps' => $gps ) );
+	};
 
 	while ( $pos < $laengde ) {
 		if ( "\xFF" !== $data[ $pos ] ) {
-			return new WP_Error( 'jpeg', 'Uventede data i JPEG-filen.' );
+			return $fejl( 'Filen er beskadiget (uventede data i billedet).' );
 		}
 		while ( $pos < $laengde && "\xFF" === $data[ $pos ] ) {
 			++$pos; // Fyld-bytes før markøren.
@@ -177,11 +183,11 @@ function lene_rens_jpeg( string $data ) {
 			continue;
 		}
 		if ( $pos + 2 > $laengde ) {
-			return new WP_Error( 'jpeg', 'JPEG-filen er afkortet.' );
+			return $fejl( 'Filen er ikke hel (den er blevet afbrudt undervejs).' );
 		}
 		$seg_laengde = unpack( 'n', substr( $data, $pos, 2 ) )[1];
 		if ( $seg_laengde < 2 || $pos + $seg_laengde > $laengde ) {
-			return new WP_Error( 'jpeg', 'JPEG-filen er afkortet.' );
+			return $fejl( 'Filen er ikke hel (den er blevet afbrudt undervejs).' );
 		}
 		$indhold = substr( $data, $pos + 2, $seg_laengde - 2 );
 		$segment = "\xFF" . chr( $markoer ) . substr( $data, $pos, $seg_laengde );
@@ -194,7 +200,7 @@ function lene_rens_jpeg( string $data ) {
 			while ( true ) {
 				$ff = strpos( $data, "\xFF", $pos );
 				if ( false === $ff || $ff + 1 >= $laengde ) {
-					return new WP_Error( 'jpeg', 'JPEG-filen mangler sin slutmarkør.' );
+					return $fejl( 'Filen er ikke hel (den er blevet afbrudt undervejs).' );
 				}
 				$naeste = ord( $data[ $ff + 1 ] );
 				if ( 0x00 === $naeste || ( $naeste >= 0xD0 && $naeste <= 0xD7 ) ) {
@@ -244,7 +250,7 @@ function lene_rens_jpeg( string $data ) {
 	}
 
 	if ( ! $slut || ! $scan ) {
-		return new WP_Error( 'jpeg', 'JPEG-filen er ufuldstændig.' );
+		return $fejl( 'Filen er ikke hel (den er blevet afbrudt undervejs).' );
 	}
 	if ( $pos < $laengde ) {
 		// Data efter slutmarkøren, fx et ekstra billede fra telefonen med egen EXIF.
@@ -292,7 +298,7 @@ function lene_rens_png( string $data ) {
 		$chunk_laengde = unpack( 'N', substr( $data, $pos, 4 ) )[1];
 		$type          = substr( $data, $pos + 4, 4 );
 		if ( $chunk_laengde > $laengde - $pos - 12 ) {
-			return new WP_Error( 'png', 'PNG-filen er afkortet.' );
+			return new WP_Error( 'png', 'Filen er ikke hel (den er blevet afbrudt undervejs).' );
 		}
 		$hel = substr( $data, $pos, 12 + $chunk_laengde );
 		if ( in_array( $type, $fjernes, true ) ) {
@@ -313,7 +319,7 @@ function lene_rens_png( string $data ) {
 		}
 	}
 	if ( ! $slut ) {
-		return new WP_Error( 'png', 'PNG-filen er ufuldstændig.' );
+		return new WP_Error( 'png', 'Filen er ikke hel (den er blevet afbrudt undervejs).' );
 	}
 	if ( $pos < $laengde ) {
 		$fundet[] = 'ekstra data';
@@ -341,7 +347,7 @@ function lene_rens_webp( string $data ) {
 	$riff_slut = 8 + unpack( 'V', substr( $data, 4, 4 ) )[1];
 	$laengde   = strlen( $data );
 	if ( $riff_slut > $laengde ) {
-		return new WP_Error( 'webp', 'WebP-filen er afkortet.' );
+		return new WP_Error( 'webp', 'Filen er ikke hel (den er blevet afbrudt undervejs).' );
 	}
 	$chunks = '';
 	$pos    = 12;
@@ -355,7 +361,7 @@ function lene_rens_webp( string $data ) {
 		$chunk_laengde = unpack( 'V', substr( $data, $pos + 4, 4 ) )[1];
 		$fyld          = $chunk_laengde % 2;
 		if ( $pos + 8 + $chunk_laengde > $riff_slut ) {
-			return new WP_Error( 'webp', 'WebP-filen er afkortet.' );
+			return new WP_Error( 'webp', 'Filen er ikke hel (den er blevet afbrudt undervejs).' );
 		}
 		$indhold = substr( $data, $pos + 8, $chunk_laengde );
 		if ( 'EXIF' === $type ) {
@@ -429,6 +435,26 @@ function lene_rens_data( string $data ) {
  * ---------------------------------------------------------------------- */
 
 /**
+ * Sletter midlertidige filer, som en tidligere kørsel efterlod, hvis
+ * serveren blev afbrudt midt i et billede (fx tidsgrænse). De kan være en
+ * kopi af billedet med GPS i behold. Kun vores egne navne, og kun filer
+ * ældre end 10 minutter, så en kørsel i gang ikke forstyrres.
+ */
+function lene_rens_ryd_gamle_tmp( string $mappe ): void {
+	static $ryddet = array();
+	if ( isset( $ryddet[ $mappe ] ) ) {
+		return;
+	}
+	$ryddet[ $mappe ] = true;
+	foreach ( (array) glob( $mappe . '/.lene-rens-*' ) as $fil ) {
+		if ( preg_match( '/^\.lene-rens-[A-Za-z0-9]{10}(-[0-9]+)?\.(tmp|jpg)$/', wp_basename( $fil ) )
+			&& is_file( $fil ) && ( time() - (int) @filemtime( $fil ) ) > 600 ) {
+			@unlink( $fil );
+		}
+	}
+}
+
+/**
  * Skriver $data til en midlertidig fil i samme mappe, tjekker den og
  * omdøber den over $sti. Filrettighederne bevares.
  *
@@ -436,6 +462,7 @@ function lene_rens_data( string $data ) {
  * @return true|WP_Error
  */
 function lene_rens_erstat_fil( string $sti, string $data, array $forventet ) {
+	lene_rens_ryd_gamle_tmp( dirname( $sti ) );
 	$rettigheder = @fileperms( $sti );
 	$tmp         = dirname( $sti ) . '/.lene-rens-' . wp_generate_password( 10, false ) . '.tmp';
 
@@ -489,6 +516,7 @@ function lene_rens_drej_jpeg( string $sti, int $retning ) {
 	}
 	$editor->set_quality( 92 );
 
+	lene_rens_ryd_gamle_tmp( dirname( $sti ) );
 	$tmp  = dirname( $sti ) . '/.lene-rens-' . wp_generate_password( 10, false ) . '.jpg';
 	$gemt = $editor->save( $tmp, 'image/jpeg' );
 	if ( is_wp_error( $gemt ) || empty( $gemt['path'] ) || ! is_readable( $gemt['path'] ) ) {
@@ -541,8 +569,10 @@ function lene_rens_fil( string $sti, bool $tjek ): array {
 		return $svar;
 	}
 	if ( is_wp_error( $analyse ) ) {
+		$fejl_data      = $analyse->get_error_data();
 		$svar['status'] = 'fejl';
-		$svar['besked'] = $analyse->get_error_message();
+		$svar['gps']    = ! empty( $fejl_data['gps'] ) || (bool) preg_match( '/GPSLatitude|GPSLongitude/i', $data );
+		$svar['besked'] = $analyse->get_error_message() . ( $svar['gps'] ? ' Den indeholder stadig GPS-placering.' : '' );
 		return $svar;
 	}
 	$svar['gps'] = $analyse['gps'];
@@ -803,7 +833,8 @@ function lene_rens_saml( array &$taelling, array &$lister, array $res ): void {
 		++$taelling['filer'];
 		if ( $fil['gps'] ) {
 			++$taelling['filer_gps'];
-			$gps = true;
+			$gps  = true;
+			$meta = true;
 		}
 		switch ( $fil['status'] ) {
 			case 'ren':
@@ -968,7 +999,7 @@ function lene_rens_render_side() {
 
 		<div class="sadmin-card">
 			<h2>Når du er færdig</h2>
-			<p class="sadmin-card__intro">Billeder, der lægges op fra telefon-appen, bliver allerede renset automatisk. Når alle de gamle billeder er renset, er der ikke brug for dette værktøj mere — sig det til den, der vedligeholder hjemmesiden, så fjerner de det (det er én linje i temaets functions.php).</p>
+			<p class="sadmin-card__intro">Billeder, der lægges op fra telefon-appen, bliver allerede renset automatisk. Billeder, du selv lægger op her i wp-admin under Medier, bliver <strong>ikke</strong> renset automatisk — tag dem fra appen, eller sig til, hvis det skal laves. Når alle de gamle billeder er renset, er der ikke brug for dette værktøj mere — sig det til den, der vedligeholder hjemmesiden, så fjerner de det (det er én linje i temaets functions.php).</p>
 		</div>
 	</div>
 	<?php

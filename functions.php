@@ -44,9 +44,10 @@ require_once get_theme_file_path( 'inc/app-rest-indhold.php' );
 require_once get_theme_file_path( 'inc/app.php' );
 
 // Engangsværktøj: Værktøjer → Rens billeder (fjerner GPS/EXIF fra gamle
-// billeder). Indlæses kun i wp-admin og WP-CLI. Fjern linjen, når
-// billederne er renset — se kommentaren øverst i inc/rens-billeder.php.
-if ( is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+// billeder). Indlæses kun i wp-admin og WP-CLI. Fjern disse linjer (eller
+// bare filen inc/rens-billeder.php), når billederne er renset — se
+// kommentaren øverst i inc/rens-billeder.php.
+if ( ( is_admin() || ( defined( 'WP_CLI' ) && WP_CLI ) ) && is_readable( get_theme_file_path( 'inc/rens-billeder.php' ) ) ) {
 	require_once get_theme_file_path( 'inc/rens-billeder.php' );
 }
 
