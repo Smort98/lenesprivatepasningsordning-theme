@@ -25,14 +25,26 @@ function lene_app_rest_tjek_adgang(): bool {
  * bygget (og allerede har esc_html()'et), men fjerner fx <input>-elementer
  * i helt urelaterede blokke andetsteds på siden (fx tjeklistens checkbokse).
  * Markup'et her er allerede sanitizeret på vej ind, så vi slår kses fra
- * omkring selve kaldet i stedet for at give hele rollen den langt bredere
- * (og langt farligere) 'unfiltered_html'-capability.
+ * for post_content omkring selve kaldet i stedet for at give hele rollen
+ * den langt bredere (og langt farligere) 'unfiltered_html'-capability.
  */
 function lene_app_opdater_side_uden_kses( array $postarr ) {
-	kses_remove_filters();
-	$resultat = wp_update_post( $postarr );
-	kses_init_filters();
-	return $resultat;
+	// Kun indholds-filteret slås fra (titel, uddrag, kommentarer osv. bliver
+	// stadig filtreret), og kun hvis det faktisk er sat for denne bruger —
+	// en administrator har det ikke, og så skal vi heller ikke tilføje det.
+	// finally sikrer, at filteret kommer tilbage, også hvis noget smider en
+	// exception undervejs.
+	$prioritet = has_filter( 'content_save_pre', 'wp_filter_post_kses' );
+	if ( false !== $prioritet ) {
+		remove_filter( 'content_save_pre', 'wp_filter_post_kses', $prioritet );
+	}
+	try {
+		return wp_update_post( $postarr );
+	} finally {
+		if ( false !== $prioritet ) {
+			add_filter( 'content_save_pre', 'wp_filter_post_kses', $prioritet );
+		}
+	}
 }
 
 /* ---------------------------------------------------------------------

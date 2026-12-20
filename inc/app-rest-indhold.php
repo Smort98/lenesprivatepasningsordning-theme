@@ -396,9 +396,10 @@ function lene_app_hent_galleri(): ?array {
 				continue;
 			}
 			$billeder[] = array(
-				'id'  => $id,
-				'url' => wp_get_attachment_image_url( $id, 'medium' ) ?: '',
-				'alt' => get_post_meta( $id, '_wp_attachment_image_alt', true ),
+				'id'       => $id,
+				'url'      => wp_get_attachment_image_url( $id, 'medium' ) ?: '',
+				'alt'      => get_post_meta( $id, '_wp_attachment_image_alt', true ),
+				'samtykke' => (bool) get_post_meta( $id, 'samtykke_noteret', true ),
 			);
 		}
 		return array( 'billeder' => $billeder );
@@ -423,7 +424,7 @@ function lene_app_byg_galleri_markup( array $attrs, array $billede_ider ): strin
 	$billeder_markup = '';
 	foreach ( $billede_ider as $id ) {
 		$id = (int) $id;
-		if ( $id && 'attachment' === get_post_type( $id ) ) {
+		if ( $id && wp_attachment_is_image( $id ) ) {
 			$billeder_markup .= lene_app_byg_galleri_billede_markup( $id ) . "\n\n";
 		}
 	}
@@ -454,7 +455,7 @@ function lene_app_byg_galleri_markup( array $attrs, array $billede_ider ): strin
  * — tilføjelse, sletning og ombytning af rækkefølge er alle bare "gem den
  * nye ønskede liste", i stedet for tre forskellige operationer.
  */
-function lene_app_gem_galleri( array $billede_ider ): ?array {
+function lene_app_gem_galleri( array $billede_ider ) {
 	$side = lene_app_fotoalbum_side();
 	if ( ! $side ) {
 		return null;
@@ -467,6 +468,24 @@ function lene_app_gem_galleri( array $billede_ider ): ?array {
 		if ( 'lene/galleri' !== ( $blok['blockName'] ?? '' ) ) {
 			continue;
 		}
+
+		// Billeder, der allerede ligger i albummet, må blive (også gamle
+		// billeder uden samtykke-markering, så en ombytning ikke smider dem
+		// ud). Nye billeder skal være billeder med forældresamtykke noteret.
+		$eksisterende = array();
+		foreach ( $blok['innerBlocks'] ?? array() as $child ) {
+			$eksisterende[] = (int) ( $child['attrs']['id'] ?? 0 );
+		}
+		foreach ( $billede_ider as $id ) {
+			$id = (int) $id;
+			if ( in_array( $id, $eksisterende, true ) ) {
+				continue;
+			}
+			if ( ! wp_attachment_is_image( $id ) || ! get_post_meta( $id, 'samtykke_noteret', true ) ) {
+				return new WP_Error( 'mangler_samtykke', 'Et af billederne mangler forældresamtykke og kan ikke lægges i fotoalbummet.', array( 'status' => 400 ) );
+			}
+		}
+
 		$nuvaerende   = array_merge( $standard, $blok['attrs'] ?? array() );
 		$markup       = lene_app_byg_galleri_markup( $nuvaerende, $billede_ider );
 		$blokke[ $i ] = parse_blocks( $markup )[0];
@@ -489,29 +508,195 @@ function lene_app_gem_galleri( array $billede_ider ): ?array {
 }
 
 /**
+ * Max filstørrelse for upload fra appen (bytes).
+ */
+const LENE_APP_MAX_UPLOAD = 15 * 1024 * 1024;
+
+/**
+ * Tømmer billedets metadata (kamera, tidspunkt, titel osv.), mens et
+ * app-upload behandles, så intet af det ender i databasen eller i
+ * wp/v2/media's image_meta.
+ */
+function lene_app_tom_billede_meta( $meta ) {
+	if ( ! is_array( $meta ) ) {
+		return $meta;
+	}
+	foreach ( $meta as $noegle => $vaerdi ) {
+		$meta[ $noegle ] = is_array( $vaerdi ) ? array() : ( is_numeric( $vaerdi ) ? 0 : '' );
+	}
+	return $meta;
+}
+
+/**
+ * Gemmer det uploadede billede igen (drejet efter EXIF-retning og højst
+ * 2560 px), så den offentlige fil ikke indeholder EXIF/GPS fra telefonen.
+ * Den midlertidige fil overskrives på stedet, så media_handle_upload()
+ * bagefter håndterer den som normalt. Billeder, serveren ikke kan læse,
+ * afvises hellere end at blive lagt ud med metadata i behold.
+ */
+function lene_app_rens_upload( array &$fil ) {
+	$tmp    = $fil['tmp_name'];
+	$editor = wp_get_image_editor( $tmp );
+	if ( is_wp_error( $editor ) ) {
+		return new WP_Error( 'ugyldigt_billede', 'Filen kunne ikke læses som et billede. Prøv et JPG- eller PNG-billede.', array( 'status' => 400 ) );
+	}
+
+	$editor->maybe_exif_rotate();
+	$stoerrelse = $editor->get_size();
+	if ( $stoerrelse['width'] > 2560 || $stoerrelse['height'] > 2560 ) {
+		$editor->resize( 2560, 2560, false );
+	}
+
+	$kilde_mime = wp_get_image_mime( $tmp );
+	$mimes      = array(
+		'image/jpeg' => 'jpg',
+		'image/png'  => 'png',
+		'image/webp' => 'webp',
+	);
+	$mime = isset( $mimes[ $kilde_mime ] ) ? $kilde_mime : 'image/jpeg';
+
+	$basis = wp_tempnam( 'lene-app-foto' );
+	$gemt  = $editor->save( $basis . '.' . $mimes[ $mime ], $mime );
+	wp_delete_file( $basis );
+	if ( is_wp_error( $gemt ) || empty( $gemt['path'] ) || ! is_readable( $gemt['path'] ) ) {
+		return new WP_Error( 'ugyldigt_billede', 'Billedet kunne ikke behandles.', array( 'status' => 400 ) );
+	}
+	// Editoren kan falde tilbage til et andet format end det ønskede.
+	$mime = $gemt['mime-type'] ?? '';
+	if ( ! isset( $mimes[ $mime ] ) ) {
+		wp_delete_file( $gemt['path'] );
+		return new WP_Error( 'ugyldigt_billede', 'Billedet kunne ikke behandles.', array( 'status' => 400 ) );
+	}
+	$ext = $mimes[ $mime ];
+
+	// GD gemmer aldrig EXIF, men Imagick beholder det ved en ren gemning.
+	if ( class_exists( 'Imagick' ) ) {
+		try {
+			$im = new Imagick( $gemt['path'] );
+			$im->stripImage();
+			$im->writeImage( $gemt['path'] );
+			$im->clear();
+		} catch ( Exception $e ) {
+			wp_delete_file( $gemt['path'] );
+			return new WP_Error( 'ugyldigt_billede', 'Billedet kunne ikke behandles.', array( 'status' => 400 ) );
+		}
+	}
+
+	$kopieret = copy( $gemt['path'], $tmp );
+	wp_delete_file( $gemt['path'] );
+	if ( ! $kopieret ) {
+		return new WP_Error( 'ugyldigt_billede', 'Billedet kunne ikke behandles.', array( 'status' => 400 ) );
+	}
+	clearstatcache( true, $tmp );
+
+	$fil['size'] = filesize( $tmp );
+	$fil['type'] = $mime;
+	// Tilfældigt filnavn: telefonens navn kan indeholde dato/tid og gør
+	// URL'en let at gætte.
+	$fil['name'] = 'foto-' . strtolower( wp_generate_password( 12, false ) ) . '.' . $ext;
+	return true;
+}
+
+/**
  * Uploader et nyt billede til mediebiblioteket fra en multipart-formular
  * (samme fremgangsmåde som kernens egen wp/v2/media-endpoint). Tilføjer
  * IKKE billedet til galleriet i sig selv — det gør klienten ved bagefter
  * at kalde PUT /galleri med den nye, ønskede rækkefølge af ID'er.
+ *
+ * Kun billeder (jpg/png/webp) tages imod, og Lene skal bekræfte, at der
+ * er forældresamtykke; det noteres på billedet (samtykke_noteret).
  */
-function lene_app_upload_galleri_billede() {
-	if ( empty( $_FILES['fil'] ) ) {
+function lene_app_upload_galleri_billede( WP_REST_Request $req ) {
+	if ( empty( $_FILES['fil'] ) || ! is_array( $_FILES['fil'] ) || ! is_string( $_FILES['fil']['tmp_name'] ?? null ) ) {
 		return new WP_Error( 'mangler_fil', 'Ingen fil modtaget.', array( 'status' => 400 ) );
 	}
+	if ( UPLOAD_ERR_OK !== (int) ( $_FILES['fil']['error'] ?? UPLOAD_ERR_NO_FILE ) ) {
+		return new WP_Error( 'upload_fejl', 'Upload fejlede. Billedet er måske for stort.', array( 'status' => 400 ) );
+	}
+	if ( (int) ( $_FILES['fil']['size'] ?? 0 ) > LENE_APP_MAX_UPLOAD || filesize( $_FILES['fil']['tmp_name'] ) > LENE_APP_MAX_UPLOAD ) {
+		return new WP_Error( 'for_stor', 'Billedet er for stort (max 15 MB).', array( 'status' => 413 ) );
+	}
+	if ( '1' !== (string) $req->get_param( 'samtykke' ) ) {
+		return new WP_Error( 'mangler_samtykke', 'Bekræft, at der er forældresamtykke til billedet.', array( 'status' => 400 ) );
+	}
+	if ( ! is_uploaded_file( $_FILES['fil']['tmp_name'] ) ) {
+		return new WP_Error( 'mangler_fil', 'Ingen fil modtaget.', array( 'status' => 400 ) );
+	}
+
 	require_once ABSPATH . 'wp-admin/includes/image.php';
 	require_once ABSPATH . 'wp-admin/includes/file.php';
 	require_once ABSPATH . 'wp-admin/includes/media.php';
 
-	$side_id       = lene_app_fotoalbum_side()?->ID ?? 0;
-	$attachment_id = media_handle_upload( 'fil', $side_id );
+	$renset = lene_app_rens_upload( $_FILES['fil'] );
+	if ( is_wp_error( $renset ) ) {
+		return $renset;
+	}
+
+	$side_id = lene_app_fotoalbum_side()?->ID ?? 0;
+	add_filter( 'wp_read_image_metadata', 'lene_app_tom_billede_meta', 999 );
+	try {
+		$attachment_id = media_handle_upload(
+			'fil',
+			$side_id,
+			array(),
+			array(
+				'test_form' => false,
+				'mimes'     => array(
+					'jpg|jpeg|jpe' => 'image/jpeg',
+					'png'          => 'image/png',
+					'webp'         => 'image/webp',
+				),
+			)
+		);
+	} finally {
+		remove_filter( 'wp_read_image_metadata', 'lene_app_tom_billede_meta', 999 );
+	}
 	if ( is_wp_error( $attachment_id ) ) {
 		return $attachment_id;
 	}
+
+	update_post_meta( $attachment_id, 'samtykke_noteret', true );
 
 	return array(
 		'id'  => $attachment_id,
 		'url' => wp_get_attachment_image_url( $attachment_id, 'medium' ),
 	);
+}
+
+/**
+ * Sletter et billede helt (fil, mellemstørrelser og mediebiblioteks-post)
+ * og fjerner det fra albummet. Kun billeder, der er uploadet til
+ * fotoalbum-siden (post_parent), kan slettes — så appen ikke kan slette
+ * andre medier på hjemmesiden.
+ */
+function lene_app_slet_galleri_billede( int $id ) {
+	$side = lene_app_fotoalbum_side();
+	if ( ! $side ) {
+		return null;
+	}
+	$billede = get_post( $id );
+	if ( ! $billede || 'attachment' !== $billede->post_type || (int) $billede->post_parent !== (int) $side->ID ) {
+		return new WP_Error( 'ikke_slettbar', 'Billedet er fjernet fra fotoalbummet, men kan ikke slettes fra appen, fordi det ikke er uploadet her. Bed om at få det slettet i WordPress.', array( 'status' => 409 ) );
+	}
+
+	$nuvaerende = lene_app_hent_galleri();
+	if ( null !== $nuvaerende ) {
+		$ider = array();
+		foreach ( $nuvaerende['billeder'] as $b ) {
+			if ( (int) $b['id'] !== $id ) {
+				$ider[] = (int) $b['id'];
+			}
+		}
+		$resultat = lene_app_gem_galleri( $ider );
+		if ( is_wp_error( $resultat ) ) {
+			return $resultat;
+		}
+	}
+
+	if ( ! wp_delete_attachment( $id, true ) ) {
+		return new WP_Error( 'slet_fejl', 'Billedet kunne ikke slettes.', array( 'status' => 500 ) );
+	}
+	return lene_app_hent_galleri();
 }
 
 /* ---------------------------------------------------------------------
@@ -669,6 +854,19 @@ add_action(
 			array(
 				'methods'             => 'POST',
 				'callback'            => 'lene_app_upload_galleri_billede',
+				'permission_callback' => 'lene_app_rest_tjek_adgang',
+			)
+		);
+
+		register_rest_route(
+			'lene-app/v1',
+			'/galleri/billede/(?P<id>\d+)',
+			array(
+				'methods'             => 'DELETE',
+				'callback'            => function ( WP_REST_Request $req ) {
+					$data = lene_app_slet_galleri_billede( (int) $req['id'] );
+					return null === $data ? new WP_Error( 'ikke_fundet', 'Fotoalbum-siden blev ikke fundet.', array( 'status' => 404 ) ) : $data;
+				},
 				'permission_callback' => 'lene_app_rest_tjek_adgang',
 			)
 		);
